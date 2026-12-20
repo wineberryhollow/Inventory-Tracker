@@ -1,4 +1,4 @@
-# House Inventory Logger
+# Inventory Tracker
 
 A standalone, phone-friendly inventory logger for year-end household inventory. It is intentionally separate from the existing Amazon Buy Trigger app.
 
