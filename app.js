@@ -1,6 +1,7 @@
 const STORAGE_KEY = 'house-inventory-logger-v1';
 const UPC_CACHE_KEY = 'inventory-upcitemdb-cache-v1';
-const state = { items: loadItems(), stream: null, detector: null, scanTimer: null, scanner: null, scanTimeout: null, quaggaActive: false, scanLocked: false };
+const UPC_HISTORY_KEY = 'inventory-upc-history-v1';
+const state = { items: loadItems(), stream: null, detector: null, scanTimer: null, scanner: null, scanTimeout: null, quaggaActive: false, scanLocked: false, lookupInFlight: '' };
 const $ = (id) => document.getElementById(id);
 const money = (value) => `$${(Number(value) || 0).toFixed(2)}`;
 const integer = (value) => Math.max(0, Math.round(Number(value) || 0));
@@ -10,6 +11,14 @@ function loadItems() {
   try { const parsed = JSON.parse(localStorage.getItem(STORAGE_KEY) || '[]'); return Array.isArray(parsed) ? parsed : []; } catch { return []; }
 }
 function loadUpcCache() { try { const parsed = JSON.parse(localStorage.getItem(UPC_CACHE_KEY) || '{}'); return parsed && typeof parsed === 'object' ? parsed : {}; } catch { return {}; } }
+function loadUpcHistory() { try { const parsed = JSON.parse(localStorage.getItem(UPC_HISTORY_KEY) || '{}'); return parsed && typeof parsed === 'object' ? parsed : {}; } catch { return {}; } }
+function rememberUpc(upc, product, source = 'local inventory') {
+  const description = product.description || product.product_name || product.title || product.name || product.productName || '';
+  if (!upc || !description) return;
+  const history = loadUpcHistory();
+  history[upc] = { description, brand: product.brands || product.brand || '', category: product.categories ? product.categories.split(',')[0].trim() : (product.category || ''), source, savedAt: Date.now() };
+  localStorage.setItem(UPC_HISTORY_KEY, JSON.stringify(history));
+}
 function saveItems() { localStorage.setItem(STORAGE_KEY, JSON.stringify(state.items)); render(); }
 function showToast(message) { const toast = $('toast'); toast.textContent = message; toast.classList.add('show'); clearTimeout(showToast.timer); showToast.timer = setTimeout(() => toast.classList.remove('show'), 2600); }
 function setLookup(message, tone = '') { $('lookup-status').textContent = message; $('lookup-status').style.color = tone === 'error' ? '#e76f51' : ''; }
@@ -77,8 +86,20 @@ async function lookupProduct() {
     fillProductDetails(knownProducts[upc], 'Inventory Tracker catalog');
     return;
   }
+  const savedItem = state.items.find(item => item.upc === upc && item.description && item.description !== `UPC ${upc}`);
+  if (savedItem) {
+    rememberUpc(upc, savedItem, 'your saved inventory');
+    fillProductDetails(savedItem, 'your saved inventory');
+    return;
+  }
+  const history = loadUpcHistory();
+  if (history[upc]?.description) {
+    fillProductDetails(history[upc], 'your local UPC history');
+    return;
+  }
   const cache = loadUpcCache();
   if (cache[upc]?.item) {
+    rememberUpc(upc, cache[upc].item, 'UPCitemdb cache');
     fillProductDetails(cache[upc].item, 'UPCitemdb cache');
     return;
   }
@@ -87,37 +108,44 @@ async function lookupProduct() {
     { url: `https://proxy.cors.dev/${endpoint}`, source: 'UPCitemdb via browser fallback', timeoutMs: 20000 },
     { url: endpoint, source: 'UPCitemdb' }
   ];
+  if (state.lookupInFlight) return;
+  state.lookupInFlight = upc;
   let lastError;
-  for (const attempt of attempts) {
-    try {
-      const data = await fetchLookupJson(attempt.url, attempt.timeoutMs);
-      if (data.code === 'OK' && data.items?.[0]) {
-        cache[upc] = { item: data.items[0], savedAt: Date.now() };
-        localStorage.setItem(UPC_CACHE_KEY, JSON.stringify(cache));
-        fillProductDetails(data.items[0], attempt.source);
-        return;
+  try {
+    for (const attempt of attempts) {
+      try {
+        const data = await fetchLookupJson(attempt.url, attempt.timeoutMs);
+        if (data.code === 'OK' && data.items?.[0]) {
+          cache[upc] = { item: data.items[0], savedAt: Date.now() };
+          localStorage.setItem(UPC_CACHE_KEY, JSON.stringify(cache));
+          rememberUpc(upc, data.items[0], attempt.source);
+          fillProductDetails(data.items[0], attempt.source);
+          return;
+        }
+        if (data.code === 'NOT_FOUND' || data.total === 0) {
+          setLookup('UPCitemdb has no record for this barcode.', 'error');
+          return;
+        }
+        lastError = new Error(data.code || 'UPCitemdb returned no item');
+      } catch (error) {
+        if (error.code === 'NOT_FOUND') {
+          setLookup('UPCitemdb has no record for this barcode.', 'error');
+          return;
+        }
+        lastError = error;
+        if (error.code === 'TOO_FAST' || error.code === 'EXCEED_LIMIT' || /429/.test(error.message || '')) break;
       }
-      if (data.code === 'NOT_FOUND' || data.total === 0) {
-        setLookup('UPCitemdb has no record for this barcode.', 'error');
-        return;
-      }
-      lastError = new Error(data.code || 'UPCitemdb returned no item');
-    } catch (error) {
-      if (error.code === 'NOT_FOUND') {
-        setLookup('UPCitemdb has no record for this barcode.', 'error');
-        return;
-      }
-      lastError = error;
-      if (error.code === 'TOO_FAST' || error.code === 'EXCEED_LIMIT' || /429/.test(error.message || '')) break;
     }
+    const isTooFast = lastError?.code === 'TOO_FAST' || /TOO_FAST/i.test(lastError?.message || '');
+    const isDailyLimit = lastError?.code === 'EXCEED_LIMIT' || /EXCEED_LIMIT/i.test(lastError?.message || '');
+    setLookup(isTooFast
+      ? 'UPCitemdb is throttling requests. Wait about a minute before trying again.'
+      : isDailyLimit
+        ? 'UPCitemdb’s free daily limit has been reached. Try again tomorrow or enter the description manually.'
+      : 'UPCitemdb could not be reached from this browser. Try again or enter the description manually.', 'error');
+  } finally {
+    state.lookupInFlight = '';
   }
-  const isTooFast = lastError?.code === 'TOO_FAST' || /TOO_FAST/i.test(lastError?.message || '');
-  const isDailyLimit = lastError?.code === 'EXCEED_LIMIT' || /EXCEED_LIMIT/i.test(lastError?.message || '');
-  setLookup(isTooFast
-    ? 'UPCitemdb is throttling requests. Wait about a minute before trying again.'
-    : isDailyLimit
-      ? 'UPCitemdb’s free daily limit has been reached. Try again tomorrow or enter the description manually.'
-    : 'UPCitemdb could not be reached from this browser. Try again or enter the description manually.', 'error');
 }
 
 function clearForm() { ['upc-input','description-input','brand-input','category-input','cost-input'].forEach(id => $(id).value = ''); $('quantity-input').value = '1'; $('form-error').textContent = ''; setLookup(''); updateEntryTotal(); }
@@ -127,6 +155,7 @@ function addItem() {
   if (!description) { $('form-error').textContent = 'Add an item description.'; return; }
   if (quantity < 1) { $('form-error').textContent = 'Quantity must be at least 1.'; return; }
   if (!Number.isFinite(costPerUnit) || costPerUnit < 0) { $('form-error').textContent = 'Enter the cost you paid per unit.'; return; }
+  rememberUpc(upc, { description, brand: $('brand-input').value.trim(), category: $('category-input').value.trim() });
   const existing = state.items.find(item => item.upc === upc);
   if (existing) { existing.quantity = integer(existing.quantity) + quantity; existing.costPerUnit = costPerUnit; existing.totalCost = existing.quantity * costPerUnit; existing.description = description; existing.brand = $('brand-input').value.trim(); existing.category = $('category-input').value.trim(); showToast('Quantity added to existing UPC'); }
   else state.items.unshift({ id: crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random()}`, upc, description, brand: $('brand-input').value.trim(), category: $('category-input').value.trim(), quantity, costPerUnit, totalCost: quantity * costPerUnit, updatedAt: new Date().toISOString() });
@@ -144,7 +173,7 @@ function importRows(rows, filename) {
   const columns = { upc: find('upc','barcode','productcode','ean','gtin'), description: find('description','itemdescription','product','productname','title','name'), quantity: find('quantity','qty','units'), costPerUnit: find('costperunit','unitcost','cost','costbasis','price'), totalCost: find('totalcost','total'), brand: find('brand'), category: find('category') };
   if (columns.upc == null || columns.upc < 0) throw new Error('Could not find a UPC or barcode column.');
   let imported = 0;
-  rows.slice(1).forEach(values => { const upc = String(values[columns.upc] || '').replace(/\D/g, ''); if (!upc) return; const quantity = integer(columns.quantity >= 0 ? values[columns.quantity] : 1); const total = Number(String(columns.totalCost >= 0 ? values[columns.totalCost] : '').replace(/[$,]/g, '')); const cost = Number(String(columns.costPerUnit >= 0 ? values[columns.costPerUnit] : '').replace(/[$,]/g, '')) || (quantity ? total / quantity : 0); const item = { id: crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random()}`, upc, description: String(columns.description >= 0 ? values[columns.description] || '' : '').trim() || `UPC ${upc}`, brand: String(columns.brand >= 0 ? values[columns.brand] || '' : '').trim(), category: String(columns.category >= 0 ? values[columns.category] || '' : '').trim(), quantity: quantity || 1, costPerUnit: Number.isFinite(cost) ? cost : 0, totalCost: (quantity || 1) * (Number.isFinite(cost) ? cost : 0), updatedAt: new Date().toISOString() }; const existing = state.items.find(entry => entry.upc === upc); if (existing) { existing.quantity += item.quantity; existing.totalCost += item.totalCost; existing.costPerUnit = existing.quantity ? existing.totalCost / existing.quantity : item.costPerUnit; } else state.items.push(item); imported++; });
+  rows.slice(1).forEach(values => { const upc = String(values[columns.upc] || '').replace(/\D/g, ''); if (!upc) return; const quantity = integer(columns.quantity >= 0 ? values[columns.quantity] : 1); const total = Number(String(columns.totalCost >= 0 ? values[columns.totalCost] : '').replace(/[$,]/g, '')); const cost = Number(String(columns.costPerUnit >= 0 ? values[columns.costPerUnit] : '').replace(/[$,]/g, '')) || (quantity ? total / quantity : 0); const item = { id: crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random()}`, upc, description: String(columns.description >= 0 ? values[columns.description] || '' : '').trim() || `UPC ${upc}`, brand: String(columns.brand >= 0 ? values[columns.brand] || '' : '').trim(), category: String(columns.category >= 0 ? values[columns.category] || '' : '').trim(), quantity: quantity || 1, costPerUnit: Number.isFinite(cost) ? cost : 0, totalCost: (quantity || 1) * (Number.isFinite(cost) ? cost : 0), updatedAt: new Date().toISOString() }; rememberUpc(upc, item, `imported from ${filename}`); const existing = state.items.find(entry => entry.upc === upc); if (existing) { existing.quantity += item.quantity; existing.totalCost += item.totalCost; existing.costPerUnit = existing.quantity ? existing.totalCost / existing.quantity : item.costPerUnit; } else state.items.push(item); imported++; });
   saveItems(); showToast(`${imported} ${imported === 1 ? 'item' : 'items'} imported from ${filename}`);
 }
 function csvCell(value) { const text = String(value ?? ''); return /[",\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text; }
@@ -157,7 +186,7 @@ function normalizeBarcode(value) { return String(value || '').replace(/\D/g, '')
 function handleDecodedBarcode(value) { const upc = normalizeBarcode(value); if (upc.length < 8 || state.scanLocked) return; state.scanLocked = true; $('upc-input').value = upc; closeScanner(); lookupProduct(); }
 function handleQuaggaDetected(result) { handleDecodedBarcode(result?.codeResult?.code); }
 async function scanBarcodePhoto(file) { if (!file || !window.Html5Qrcode) return; $('scanner-modal').hidden = false; $('scanner-message').textContent = 'Reading barcode photo…'; const photoScanner = new Html5Qrcode('scanner-reader'); try { const reading = normalizeBarcode(await photoScanner.scanFile(file, true)); await photoScanner.clear(); $('barcode-photo-input').value = ''; handleDecodedBarcode(reading); } catch { try { await photoScanner.clear(); } catch {} $('barcode-photo-input').value = ''; $('scanner-message').textContent = 'Could not read that barcode. Take a closer, brighter photo or type the UPC.'; } }
-async function startHtml5Scanner() { state.scanner = new Html5Qrcode('scanner-reader'); const config = { fps: 12, qrbox: { width: 320, height: 180 }, disableFlip: true }; if (window.Html5QrcodeSupportedFormats) config.formatsToSupport = [Html5QrcodeSupportedFormats.UPC_A, Html5QrcodeSupportedFormats.UPC_E, Html5QrcodeSupportedFormats.EAN_13, Html5QrcodeSupportedFormats.EAN_8]; try { await state.scanner.start({ facingMode: 'environment' }, config, handleDecodedBarcode, () => {}); } catch (error) { try { await state.scanner.clear(); } catch {} state.scanner = null; throw error; } }
+async function startHtml5Scanner() { state.scanner = new Html5Qrcode('scanner-reader'); const config = { fps: 20, qrbox: { width: 360, height: 200 }, disableFlip: true, useBarCodeDetectorIfSupported: true }; if (window.Html5QrcodeSupportedFormats) config.formatsToSupport = [Html5QrcodeSupportedFormats.UPC_A, Html5QrcodeSupportedFormats.UPC_E, Html5QrcodeSupportedFormats.EAN_13, Html5QrcodeSupportedFormats.EAN_8]; try { await state.scanner.start({ facingMode: 'environment' }, config, handleDecodedBarcode, () => {}); } catch (error) { try { await state.scanner.clear(); } catch {} state.scanner = null; throw error; } }
 async function startQuagga() { return new Promise((resolve, reject) => { window.Quagga.init({ inputStream: { name: 'Live', type: 'LiveStream', target: document.querySelector('#scanner-reader'), constraints: { facingMode: 'environment', width: { min: 640, ideal: 1280 }, height: { min: 480, ideal: 720 } } }, decoder: { readers: ['upc_reader', 'upc_e_reader', 'ean_reader', 'ean_8_reader'] }, locate: true }, error => { if (error) { reject(error); return; } window.Quagga.onDetected(handleQuaggaDetected); window.Quagga.start(); state.quaggaActive = true; resolve(); }); }); }
 async function openScanner() { $('scanner-modal').hidden = false; state.scanLocked = false; $('scanner-message').textContent = 'Starting live camera…'; state.scanTimeout = setTimeout(() => { if (!$('scanner-modal').hidden) $('scanner-message').textContent = 'No barcode found yet — keep it inside the box.'; }, 12000); try { if (!navigator.mediaDevices?.getUserMedia) throw new Error('Camera unavailable'); if (window.Html5Qrcode) { try { await startHtml5Scanner(); $('scanner-message').textContent = 'Scanning live… hold the barcode inside the box'; return; } catch {} } if (window.Quagga) { await startQuagga(); $('scanner-message').textContent = 'Scanning live… hold the barcode inside the box'; return; } state.stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' } }, audio: false }); $('scanner-video').hidden = false; $('scanner-video').srcObject = state.stream; if ('BarcodeDetector' in window) { state.detector = new BarcodeDetector({formats:['upc_a','upc_e','ean_13','ean_8','code_128']}); $('scanner-message').textContent = 'Scanning live… hold the barcode inside the box'; scanLoop(); } else $('scanner-message').textContent = 'Live camera scanning is unavailable in this browser. Type the UPC manually.'; } catch { $('scanner-message').textContent = 'The live scanner could not start. Check camera permission and try again.'; } }
 async function scanLoop() { if (!$('scanner-modal').hidden && state.detector && state.stream) { try { const codes = await state.detector.detect($('scanner-video')); if (codes[0]?.rawValue) handleDecodedBarcode(codes[0].rawValue); } catch {} state.scanTimer = requestAnimationFrame(scanLoop); } }
