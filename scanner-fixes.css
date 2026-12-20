@@ -33,6 +33,12 @@
   pointer-events: none;
 }
 
+.scanner-actions {
+  display: flex;
+  justify-content: center;
+  padding-top: 12px;
+}
+
 .scan-target {
   position: absolute;
   z-index: 2;
