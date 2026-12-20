@@ -6,7 +6,9 @@
   <meta name="theme-color" content="#173c36">
   <title>House Inventory Logger</title>
   <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="scanner-fixes.css">
   <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
+  <script src="https://unpkg.com/html5-qrcode" defer></script>
 </head>
 <body>
   <div class="app-shell">
@@ -82,7 +84,7 @@
     <footer><span>House Inventory Logger</span><span>·</span><span>Browser-based and device-local</span></footer>
   </div>
 
-  <div class="modal-backdrop" id="scanner-modal" hidden><div class="scanner-modal" role="dialog" aria-modal="true" aria-labelledby="scanner-title"><div class="modal-top"><div><p class="eyebrow">Barcode scanner</p><h2 id="scanner-title">Point your camera at a barcode</h2></div><button class="close-button" id="close-scanner" aria-label="Close scanner">×</button></div><div class="video-frame"><video id="scanner-video" autoplay playsinline muted></video><div class="scan-guide"><span></span></div><div class="scanner-message" id="scanner-message">Starting camera…</div></div><p class="modal-hint">Keep the barcode inside the box. If scanning is unavailable, close this window and type the UPC instead.</p></div></div>
+  <div class="modal-backdrop" id="scanner-modal" hidden><div class="scanner-modal" role="dialog" aria-modal="true" aria-labelledby="scanner-title"><div class="modal-top"><div><p class="eyebrow">Barcode scanner</p><h2 id="scanner-title">Point your camera at a barcode</h2></div><button class="close-button" id="close-scanner" aria-label="Close scanner">×</button></div><div class="video-frame"><div id="scanner-reader"></div><video id="scanner-video" autoplay playsinline muted hidden></video><div class="scan-guide"><span></span></div><div class="scanner-message" id="scanner-message">Starting camera…</div></div><p class="modal-hint">Keep the barcode inside the box. If scanning is unavailable, close this window and type the UPC instead.</p></div></div>
   <div class="toast" id="toast" role="status"></div>
   <script src="app.js"></script>
 </body>

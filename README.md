@@ -4,7 +4,7 @@ A standalone, phone-friendly inventory logger for year-end household inventory. 
 
 ## Features
 
-- Scan UPC/EAN barcodes with a phone camera when the browser supports `BarcodeDetector`.
+- Scan UPC/EAN barcodes with a phone camera using a broad mobile-browser fallback, with native `BarcodeDetector` as a fallback when available.
 - Enter a UPC manually when camera scanning is unavailable.
 - Look up product name, brand, and category from Open Food Facts when a match exists; all fields remain editable.
 - Enter quantity and your own cost basis per unit; the row total is calculated automatically.
@@ -50,4 +50,4 @@ To continue on another device, use the app's **Download file** button on the fir
 
 The importer recognizes common names such as `UPC`, `Barcode`, `GTIN`, `Description`, `Product`, `Quantity`, `Qty`, `Cost Per Unit`, `Unit Cost`, `Total Cost`, `Brand`, and `Category`.
 
-Product lookup is best-effort and depends on the public Open Food Facts catalog. For products that are not in that catalog, type or paste the description manually.
+Product lookup is best-effort and depends on the public Open Food Facts catalog. For products that are not in that catalog, type or paste the description manually. Camera scanning uses the `html5-qrcode` browser library from its public CDN, so the first scan needs an internet connection.
