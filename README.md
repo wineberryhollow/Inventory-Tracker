@@ -50,4 +50,4 @@ To continue on another device, use the app's **Download file** button on the fir
 
 The importer recognizes common names such as `UPC`, `Barcode`, `GTIN`, `Description`, `Product`, `Quantity`, `Qty`, `Cost Per Unit`, `Unit Cost`, `Total Cost`, `Brand`, and `Category`.
 
-Product lookup is best-effort and depends on the public Open Food Facts catalog. For products that are not in that catalog, type or paste the description manually. Camera scanning uses the `html5-qrcode` browser library from its public CDN, so the first scan needs an internet connection.
+Product lookup tries Open Food Facts first and then the free UPCitemdb lookup service, which covers a broader retail catalog and allows up to 100 lookup requests per day without signup. For products that are not in either catalog, type or paste the description manually. Camera scanning uses the `html5-qrcode` and `Quagga2` browser libraries from their public CDNs, so the first scan needs an internet connection.

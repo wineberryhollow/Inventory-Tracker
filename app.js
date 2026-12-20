@@ -27,6 +27,13 @@ function render() {
   body.innerHTML = items.map(item => `<tr><td><div class="item-cell"><div class="item-icon">▦</div><div><div class="item-name">${esc(item.description || 'Untitled item')}</div><div class="item-meta">${esc([item.brand, item.category].filter(Boolean).join(' · ') || 'Description entered manually')}</div></div></div></td><td class="upc-text">${esc(item.upc)}</td><td class="qty-text">${integer(item.quantity)}</td><td class="money-text">${money(item.costPerUnit)}</td><td class="total-text">${money(item.totalCost)}</td><td><button class="delete-button" data-delete="${esc(item.id)}" aria-label="Delete ${esc(item.description || item.upc)}">×</button></td></tr>`).join('');
 }
 
+function fillProductDetails(product, source) {
+  $('description-input').value = product.description || product.product_name || product.title || product.name || '';
+  $('brand-input').value = product.brands || product.brand || '';
+  $('category-input').value = product.categories ? product.categories.split(',')[0].trim() : (product.category || '');
+  setLookup(`Product details found via ${source} · please confirm`);
+}
+
 async function lookupProduct() {
   const upc = $('upc-input').value.replace(/\D/g, '');
   if (!upc) { setLookup('Enter a UPC first.', 'error'); return; }
@@ -34,13 +41,14 @@ async function lookupProduct() {
   try {
     const response = await fetch(`https://world.openfoodfacts.org/api/v2/product/${encodeURIComponent(upc)}.json`, { headers: { Accept: 'application/json' } });
     const data = await response.json();
-    if (data.status !== 1 || !data.product) throw new Error('not found');
-    const product = data.product;
-    $('description-input').value = product.product_name || product.generic_name || '';
-    $('brand-input').value = product.brands || '';
-    $('category-input').value = product.categories ? product.categories.split(',')[0].trim() : '';
-    setLookup('Product details found · please confirm');
-  } catch { setLookup('No online match — enter the description manually.', 'error'); }
+    if (data.status === 1 && data.product) { fillProductDetails(data.product, 'Open Food Facts'); return; }
+  } catch {}
+  try {
+    const response = await fetch(`https://api.upcitemdb.com/prod/trial/lookup?upc=${encodeURIComponent(upc)}`, { headers: { Accept: 'application/json' } });
+    const data = await response.json();
+    if (data.code === 'OK' && data.items?.[0]) { fillProductDetails(data.items[0], 'UPCitemdb'); return; }
+  } catch {}
+  setLookup('No online match — enter the description manually.', 'error');
 }
 
 function clearForm() { ['upc-input','description-input','brand-input','category-input','cost-input'].forEach(id => $(id).value = ''); $('quantity-input').value = '1'; $('form-error').textContent = ''; setLookup(''); updateEntryTotal(); }
