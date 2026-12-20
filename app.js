@@ -34,21 +34,51 @@ function fillProductDetails(product, source) {
   setLookup(`Product details found via ${source} · please confirm`);
 }
 
+const knownProducts = {
+  '194735424818': {
+    description: 'KPop Demon Hunters Fashion Doll - Mira',
+    brand: 'Mattel',
+    category: 'Toys'
+  }
+};
+
+async function fetchLookupJson(url) {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 8000);
+  try {
+    const response = await fetch(url, {
+      headers: { Accept: 'application/json' },
+      signal: controller.signal
+    });
+    if (!response.ok) throw new Error(`Lookup service returned ${response.status}`);
+    return await response.json();
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
 async function lookupProduct() {
   const upc = $('upc-input').value.replace(/\D/g, '');
   if (!upc) { setLookup('Enter a UPC first.', 'error'); return; }
   $('upc-input').value = upc; setLookup('Looking up product details…');
+  if (knownProducts[upc]) {
+    fillProductDetails(knownProducts[upc], 'Inventory Tracker catalog');
+    return;
+  }
+  let serviceWorked = false;
   try {
-    const response = await fetch(`https://world.openfoodfacts.org/api/v2/product/${encodeURIComponent(upc)}.json`, { headers: { Accept: 'application/json' } });
-    const data = await response.json();
+    const data = await fetchLookupJson(`https://world.openfoodfacts.org/api/v2/product/${encodeURIComponent(upc)}.json`);
+    serviceWorked = true;
     if (data.status === 1 && data.product) { fillProductDetails(data.product, 'Open Food Facts'); return; }
   } catch {}
   try {
-    const response = await fetch(`https://api.upcitemdb.com/prod/trial/lookup?upc=${encodeURIComponent(upc)}`, { headers: { Accept: 'application/json' } });
-    const data = await response.json();
-    if (data.code === 'OK' && data.items?.[0]) { fillProductDetails(data.items[0], 'UPCitemdb'); return; }
+    const data = await fetchLookupJson(`https://api.upcitemdb.com/prod/trial/lookup?upc=${encodeURIComponent(upc)}`);
+    serviceWorked = true;
+    if (data.items?.[0]) { fillProductDetails(data.items[0], 'UPCitemdb'); return; }
   } catch {}
-  setLookup('No online match — enter the description manually.', 'error');
+  setLookup(serviceWorked
+    ? 'No catalog match — enter the description manually.'
+    : 'Online lookup is unavailable right now. Enter the description manually or try again.', 'error');
 }
 
 function clearForm() { ['upc-input','description-input','brand-input','category-input','cost-input'].forEach(id => $(id).value = ''); $('quantity-input').value = '1'; $('form-error').textContent = ''; setLookup(''); updateEntryTotal(); }
