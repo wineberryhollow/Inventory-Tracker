@@ -8,6 +8,7 @@
   <link rel="stylesheet" href="styles.css">
   <link rel="stylesheet" href="scanner-fixes.css">
   <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
+  <script src="https://unpkg.com/@ericblade/quagga2@1.8.4/dist/quagga.js" defer></script>
   <script src="https://unpkg.com/html5-qrcode" defer></script>
 </head>
 <body>
@@ -84,7 +85,7 @@
     <footer><span>Inventory Tracker</span><span>·</span><span>Browser-based and device-local</span></footer>
   </div>
 
-  <div class="modal-backdrop" id="scanner-modal" hidden><div class="scanner-modal" role="dialog" aria-modal="true" aria-labelledby="scanner-title"><div class="modal-top"><div><p class="eyebrow">Barcode scanner</p><h2 id="scanner-title">Point your camera at a barcode</h2></div><button class="close-button" id="close-scanner" aria-label="Close scanner">×</button></div><div class="video-frame"><div id="scanner-reader"></div><video id="scanner-video" autoplay playsinline muted hidden></video><div class="scanner-message" id="scanner-message">Starting camera…</div></div><p class="modal-hint">Use a real printed barcode, keep it flat and well lit, and fill the scanner box. Barcodes displayed on another screen may not decode reliably. You can always close this window and type the UPC instead.</p></div></div>
+  <div class="modal-backdrop" id="scanner-modal" hidden><div class="scanner-modal" role="dialog" aria-modal="true" aria-labelledby="scanner-title"><div class="modal-top"><div><p class="eyebrow">Barcode scanner</p><h2 id="scanner-title">Point your camera at a barcode</h2></div><button class="close-button" id="close-scanner" aria-label="Close scanner">×</button></div><div class="video-frame"><div id="scanner-reader"></div><video id="scanner-video" autoplay playsinline muted hidden></video><div class="scan-target" aria-hidden="true"></div><div class="scanner-message" id="scanner-message">Starting camera…</div></div><p class="modal-hint">Center a real printed UPC/EAN barcode inside the box. Keep it flat, fill most of the box, and use good lighting. You can close this window and type the UPC instead.</p></div></div>
   <div class="toast" id="toast" role="status"></div>
   <script src="app.js"></script>
 </body>
