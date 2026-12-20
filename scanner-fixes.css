@@ -15,11 +15,6 @@
   display: none;
 }
 
-.scan-guide,
 .scanner-message {
   pointer-events: none;
-}
-
-.scan-guide {
-  display: none;
 }
