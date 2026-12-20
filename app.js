@@ -1,0 +1,85 @@
+const STORAGE_KEY = 'house-inventory-logger-v1';
+const state = { items: loadItems(), stream: null, detector: null, scanTimer: null };
+const $ = (id) => document.getElementById(id);
+const money = (value) => `$${(Number(value) || 0).toFixed(2)}`;
+const integer = (value) => Math.max(0, Math.round(Number(value) || 0));
+const esc = (value) => String(value ?? '').replace(/[&<>'"]/g, char => ({'&':'&amp;','<':'&lt;','>':'&gt;',"'":'&#039;','"':'&quot;'}[char]));
+
+function loadItems() {
+  try { const parsed = JSON.parse(localStorage.getItem(STORAGE_KEY) || '[]'); return Array.isArray(parsed) ? parsed : []; } catch { return []; }
+}
+function saveItems() { localStorage.setItem(STORAGE_KEY, JSON.stringify(state.items)); render(); }
+function showToast(message) { const toast = $('toast'); toast.textContent = message; toast.classList.add('show'); clearTimeout(showToast.timer); showToast.timer = setTimeout(() => toast.classList.remove('show'), 2600); }
+function setLookup(message, tone = '') { $('lookup-status').textContent = message; $('lookup-status').style.color = tone === 'error' ? '#e76f51' : ''; }
+function unitTotal() { return integer($('quantity-input').value) * (Number($('cost-input').value) || 0); }
+function updateEntryTotal() { $('entry-total').textContent = money(unitTotal()); }
+
+function render() {
+  const query = $('search-input').value.trim().toLowerCase();
+  const items = state.items.filter(item => !query || [item.upc, item.description, item.brand, item.category].join(' ').toLowerCase().includes(query));
+  $('upc-count').textContent = state.items.length.toLocaleString();
+  $('unit-count').textContent = state.items.reduce((sum, item) => sum + integer(item.quantity), 0).toLocaleString();
+  $('cost-total').textContent = money(state.items.reduce((sum, item) => sum + Number(item.totalCost || 0), 0));
+  $('row-count').textContent = `${items.length.toLocaleString()} ${items.length === 1 ? 'row' : 'rows'}`;
+  $('last-saved').textContent = state.items.length ? `Updated ${new Date().toLocaleDateString()}` : 'No items yet';
+  const body = $('inventory-body');
+  if (!items.length) { body.innerHTML = `<tr class="empty-row"><td colspan="6"><div class="empty-state"><div>⌁</div><h3>${state.items.length ? 'No items match that search.' : 'Your inventory is ready for its first scan.'}</h3><p>${state.items.length ? 'Try a different description, brand, or UPC.' : 'Use the form above, or import the file you already have.'}</p></div></td></tr>`; return; }
+  body.innerHTML = items.map(item => `<tr><td><div class="item-cell"><div class="item-icon">▦</div><div><div class="item-name">${esc(item.description || 'Untitled item')}</div><div class="item-meta">${esc([item.brand, item.category].filter(Boolean).join(' · ') || 'Description entered manually')}</div></div></div></td><td class="upc-text">${esc(item.upc)}</td><td class="qty-text">${integer(item.quantity)}</td><td class="money-text">${money(item.costPerUnit)}</td><td class="total-text">${money(item.totalCost)}</td><td><button class="delete-button" data-delete="${esc(item.id)}" aria-label="Delete ${esc(item.description || item.upc)}">×</button></td></tr>`).join('');
+}
+
+async function lookupProduct() {
+  const upc = $('upc-input').value.replace(/\D/g, '');
+  if (!upc) { setLookup('Enter a UPC first.', 'error'); return; }
+  $('upc-input').value = upc; setLookup('Looking up product details…');
+  try {
+    const response = await fetch(`https://world.openfoodfacts.org/api/v2/product/${encodeURIComponent(upc)}.json`, { headers: { Accept: 'application/json' } });
+    const data = await response.json();
+    if (data.status !== 1 || !data.product) throw new Error('not found');
+    const product = data.product;
+    $('description-input').value = product.product_name || product.generic_name || '';
+    $('brand-input').value = product.brands || '';
+    $('category-input').value = product.categories ? product.categories.split(',')[0].trim() : '';
+    setLookup('Product details found · please confirm');
+  } catch { setLookup('No online match — enter the description manually.', 'error'); }
+}
+
+function clearForm() { ['upc-input','description-input','brand-input','category-input','cost-input'].forEach(id => $(id).value = ''); $('quantity-input').value = '1'; $('form-error').textContent = ''; setLookup(''); updateEntryTotal(); }
+function addItem() {
+  const upc = $('upc-input').value.replace(/\D/g, ''); const description = $('description-input').value.trim(); const quantity = integer($('quantity-input').value); const costPerUnit = Number($('cost-input').value);
+  if (!upc) { $('form-error').textContent = 'Enter or scan a UPC.'; return; }
+  if (!description) { $('form-error').textContent = 'Add an item description.'; return; }
+  if (quantity < 1) { $('form-error').textContent = 'Quantity must be at least 1.'; return; }
+  if (!Number.isFinite(costPerUnit) || costPerUnit < 0) { $('form-error').textContent = 'Enter the cost you paid per unit.'; return; }
+  const existing = state.items.find(item => item.upc === upc);
+  if (existing) { existing.quantity = integer(existing.quantity) + quantity; existing.costPerUnit = costPerUnit; existing.totalCost = existing.quantity * costPerUnit; existing.description = description; existing.brand = $('brand-input').value.trim(); existing.category = $('category-input').value.trim(); showToast('Quantity added to existing UPC'); }
+  else state.items.unshift({ id: crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random()}`, upc, description, brand: $('brand-input').value.trim(), category: $('category-input').value.trim(), quantity, costPerUnit, totalCost: quantity * costPerUnit, updatedAt: new Date().toISOString() });
+  saveItems(); clearForm(); showToast(existing ? 'Inventory updated' : 'Added to inventory');
+}
+
+function parseCSV(text) {
+  const rows = []; let row = [], cell = '', quoted = false;
+  for (let i = 0; i < text.length; i++) { const char = text[i], next = text[i + 1]; if (char === '"' && quoted && next === '"') { cell += '"'; i++; } else if (char === '"') quoted = !quoted; else if (char === ',' && !quoted) { row.push(cell); cell = ''; } else if ((char === '\n' || char === '\r') && !quoted) { if (char === '\r' && next === '\n') i++; row.push(cell); if (row.some(value => value.trim())) rows.push(row); row = []; cell = ''; } else cell += char; }
+  if (cell || row.length) { row.push(cell); rows.push(row); } return rows;
+}
+function normalizeHeader(value) { return String(value || '').toLowerCase().replace(/[^a-z0-9]/g, ''); }
+function importRows(rows, filename) {
+  if (!rows.length) throw new Error('The file has no rows.'); const headers = rows[0].map(normalizeHeader); const find = (...names) => names.map(normalizeHeader).map(name => headers.indexOf(name)).find(index => index >= 0);
+  const columns = { upc: find('upc','barcode','productcode','ean','gtin'), description: find('description','itemdescription','product','productname','title','name'), quantity: find('quantity','qty','units'), costPerUnit: find('costperunit','unitcost','cost','costbasis','price'), totalCost: find('totalcost','total'), brand: find('brand'), category: find('category') };
+  if (columns.upc == null || columns.upc < 0) throw new Error('Could not find a UPC or barcode column.');
+  let imported = 0;
+  rows.slice(1).forEach(values => { const upc = String(values[columns.upc] || '').replace(/\D/g, ''); if (!upc) return; const quantity = integer(columns.quantity >= 0 ? values[columns.quantity] : 1); const total = Number(String(columns.totalCost >= 0 ? values[columns.totalCost] : '').replace(/[$,]/g, '')); const cost = Number(String(columns.costPerUnit >= 0 ? values[columns.costPerUnit] : '').replace(/[$,]/g, '')) || (quantity ? total / quantity : 0); const item = { id: crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random()}`, upc, description: String(columns.description >= 0 ? values[columns.description] || '' : '').trim() || `UPC ${upc}`, brand: String(columns.brand >= 0 ? values[columns.brand] || '' : '').trim(), category: String(columns.category >= 0 ? values[columns.category] || '' : '').trim(), quantity: quantity || 1, costPerUnit: Number.isFinite(cost) ? cost : 0, totalCost: (quantity || 1) * (Number.isFinite(cost) ? cost : 0), updatedAt: new Date().toISOString() }; const existing = state.items.find(entry => entry.upc === upc); if (existing) { existing.quantity += item.quantity; existing.totalCost += item.totalCost; existing.costPerUnit = existing.quantity ? existing.totalCost / existing.quantity : item.costPerUnit; } else state.items.push(item); imported++; });
+  saveItems(); showToast(`${imported} ${imported === 1 ? 'item' : 'items'} imported from ${filename}`);
+}
+function csvCell(value) { const text = String(value ?? ''); return /[",\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text; }
+function exportFile() { const headers = ['UPC','Description','Brand','Category','Quantity','Cost Per Unit','Total Cost']; const lines = [headers, ...state.items.map(item => [item.upc,item.description,item.brand,item.category,integer(item.quantity),Number(item.costPerUnit).toFixed(2),Number(item.totalCost).toFixed(2)])].map(row => row.map(csvCell).join(',')); const blob = new Blob([lines.join('\n')], {type:'text/csv;charset=utf-8'}); const link = document.createElement('a'); link.href = URL.createObjectURL(blob); link.download = `house-inventory-${new Date().toISOString().slice(0,10)}.csv`; link.click(); URL.revokeObjectURL(link.href); showToast('CSV downloaded'); }
+function exportExcel() { if (!state.items.length) { showToast('Add an item before exporting'); return; } if (!window.XLSX) { exportFile(); return; } const rows = [['UPC','Description','Brand','Category','Quantity','Cost Per Unit','Total Cost'], ...state.items.map(item => [item.upc,item.description,item.brand,item.category,integer(item.quantity),Number(item.costPerUnit),Number(item.totalCost)])]; const sheet = XLSX.utils.aoa_to_sheet(rows); const book = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(book, sheet, 'Inventory'); XLSX.writeFile(book, `house-inventory-${new Date().toISOString().slice(0,10)}.xlsx`); showToast('Excel workbook downloaded'); }
+
+async function handleImport(file) { try { const buffer = await file.arrayBuffer(); if (/\.xlsx?$/.test(file.name.toLowerCase())) { if (!window.XLSX) throw new Error('Excel support needs an internet connection.'); const workbook = XLSX.read(buffer, {type:'array'}); const rows = XLSX.utils.sheet_to_json(workbook.Sheets[workbook.SheetNames[0]], {header:1, defval:''}); importRows(rows, file.name); } else importRows(parseCSV(new TextDecoder().decode(buffer)), file.name); } catch (error) { showToast(error.message || 'Could not import that file.'); } $('import-file').value = ''; }
+
+async function openScanner() { $('scanner-modal').hidden = false; $('scanner-message').textContent = 'Starting camera…'; try { if (!navigator.mediaDevices?.getUserMedia) throw new Error('Camera unavailable'); state.stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' } }, audio: false }); $('scanner-video').srcObject = state.stream; if ('BarcodeDetector' in window) { state.detector = new BarcodeDetector({formats:['upc_a','upc_e','ean_13','ean_8','code_128']}); $('scanner-message').textContent = 'Scanning…'; scanLoop(); } else $('scanner-message').textContent = 'Camera scanning is not supported here. Type the UPC manually.'; } catch { $('scanner-message').textContent = 'Camera permission was not granted. Close this window and type the UPC.'; } }
+async function scanLoop() { if (!$('scanner-modal').hidden && state.detector && state.stream) { try { const codes = await state.detector.detect($('scanner-video')); if (codes[0]?.rawValue) { $('upc-input').value = codes[0].rawValue.replace(/\D/g, ''); closeScanner(); lookupProduct(); return; } } catch {} state.scanTimer = requestAnimationFrame(scanLoop); } }
+function closeScanner() { if (state.scanTimer) cancelAnimationFrame(state.scanTimer); if (state.stream) state.stream.getTracks().forEach(track => track.stop()); state.stream = null; $('scanner-video').srcObject = null; $('scanner-modal').hidden = true; }
+
+document.addEventListener('input', event => { if (['quantity-input','cost-input'].includes(event.target.id)) updateEntryTotal(); if (event.target.id === 'search-input') render(); });
+$('add-button').addEventListener('click', addItem); $('lookup-button').addEventListener('click', lookupProduct); $('scan-button').addEventListener('click', openScanner); $('close-scanner').addEventListener('click', closeScanner); $('scanner-modal').addEventListener('click', event => { if (event.target === $('scanner-modal')) closeScanner(); }); $('upc-input').addEventListener('change', () => { $('upc-input').value = $('upc-input').value.replace(/\D/g, ''); }); $('import-file').addEventListener('change', event => { if (event.target.files[0]) handleImport(event.target.files[0]); }); $('export-button').addEventListener('click', exportExcel); $('download-button').addEventListener('click', exportExcel); $('inventory-body').addEventListener('click', event => { const button = event.target.closest('[data-delete]'); if (!button) return; state.items = state.items.filter(item => item.id !== button.dataset.delete); saveItems(); showToast('Item removed'); }); $('clear-button').addEventListener('click', () => { if (!state.items.length || confirm('Clear the entire inventory on this device?')) { state.items = []; saveItems(); showToast('Inventory cleared'); } });
+render(); updateEntryTotal();

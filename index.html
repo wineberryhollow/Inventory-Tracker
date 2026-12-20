@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#173c36">
+  <title>House Inventory Logger</title>
+  <link rel="stylesheet" href="styles.css">
+  <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <a class="brand" href="#top" aria-label="House Inventory Logger home">
+        <span class="brand-mark">⌁</span>
+        <span>House Inventory Logger</span>
+      </a>
+      <div class="top-actions">
+        <label class="button button-light compact-button">Import file<input id="import-file" type="file" accept=".csv,.xlsx,.xls"></label>
+        <button class="button button-accent compact-button" id="export-button">Export</button>
+      </div>
+    </header>
+
+    <main id="top">
+      <section class="hero">
+        <div>
+          <p class="eyebrow">Year-end inventory · private by default</p>
+          <h1>Count what is in the house.</h1>
+          <p class="hero-copy">Scan a barcode, confirm your cost basis, and keep a clean inventory file ready for your records.</p>
+        </div>
+        <div class="hero-note"><span class="note-dot"></span><span>Saved on this device</span></div>
+      </section>
+
+      <section class="entry-layout">
+        <section class="card entry-card" aria-labelledby="add-heading">
+          <div class="card-heading">
+            <div><p class="eyebrow">Add an item</p><h2 id="add-heading">Scan or enter a UPC</h2></div>
+            <span class="step-pill">1 of 2</span>
+          </div>
+
+          <div class="scan-row">
+            <div class="field upc-field"><label for="upc-input">UPC / barcode</label><input id="upc-input" inputmode="numeric" autocomplete="off" placeholder="e.g. 012345678905"></div>
+            <button class="scan-button" id="scan-button" type="button"><span class="camera-icon">▣</span><span>Scan</span></button>
+          </div>
+          <p class="field-hint" id="scan-hint">Camera scanning works on supported mobile browsers over HTTPS or localhost.</p>
+
+          <div class="lookup-row">
+            <button class="text-button" id="lookup-button" type="button">Look up product details ↗</button>
+            <span class="lookup-status" id="lookup-status"></span>
+          </div>
+
+          <div class="field-grid">
+            <div class="field field-wide"><label for="description-input">Item description</label><input id="description-input" placeholder="Product name or description"></div>
+            <div class="field"><label for="brand-input">Brand <span>optional</span></label><input id="brand-input" placeholder="Brand"></div>
+            <div class="field"><label for="category-input">Category <span>optional</span></label><input id="category-input" placeholder="Toys, books…"></div>
+            <div class="field"><label for="quantity-input">Quantity</label><input id="quantity-input" type="number" min="1" step="1" inputmode="numeric" value="1"></div>
+            <div class="field"><label for="cost-input">Cost per unit</label><div class="money-input"><span>$</span><input id="cost-input" type="number" min="0" step="0.01" inputmode="decimal" placeholder="0.00"></div></div>
+          </div>
+
+          <div class="entry-footer">
+            <div class="calculation"><span>Total cost for this UPC</span><strong id="entry-total">$0.00</strong></div>
+            <button class="button button-dark add-button" id="add-button" type="button">Add to inventory <span>＋</span></button>
+          </div>
+          <p class="form-error" id="form-error" role="alert"></p>
+        </section>
+
+        <aside class="card quick-card">
+          <div class="quick-icon">◎</div>
+          <p class="eyebrow">How it works</p>
+          <h2>One scan at a time.</h2>
+          <div class="mini-steps"><div><span>01</span><p>Scan the barcode or type the UPC.</p></div><div><span>02</span><p>Confirm the description, quantity, and what you paid per unit.</p></div><div><span>03</span><p>Export a CSV or Excel workbook when you are done.</p></div></div>
+          <p class="privacy-copy">Your working inventory stays in this browser. Uploads and exports happen directly on your device.</p>
+        </aside>
+      </section>
+
+      <section class="inventory-section" aria-labelledby="inventory-heading">
+        <div class="section-heading"><div><p class="eyebrow">Your count</p><h2 id="inventory-heading">Inventory</h2></div><div class="inventory-actions"><button class="text-button" id="clear-button" type="button">Clear all</button><button class="button button-dark" id="download-button" type="button">Download file ↓</button></div></div>
+        <div class="summary-grid"><div class="summary-card"><span>Unique UPCs</span><strong id="upc-count">0</strong></div><div class="summary-card"><span>Total units</span><strong id="unit-count">0</strong></div><div class="summary-card"><span>Total cost</span><strong id="cost-total">$0.00</strong></div><div class="summary-card summary-card-note"><span id="last-saved">No items yet</span><strong>Local inventory</strong></div></div>
+        <div class="table-card"><div class="table-toolbar"><div class="search-field"><span>⌕</span><input id="search-input" placeholder="Search description, brand, or UPC" autocomplete="off"></div><span class="row-count" id="row-count">0 rows</span></div><div class="table-wrap"><table><thead><tr><th>ITEM</th><th>UPC</th><th>QTY</th><th>COST / UNIT</th><th>TOTAL COST</th><th></th></tr></thead><tbody id="inventory-body"><tr class="empty-row"><td colspan="6"><div class="empty-state"><div>⌁</div><h3>Your inventory is ready for its first scan.</h3><p>Use the form above, or import the file you already have.</p></div></td></tr></tbody></table></div></div>
+      </section>
+    </main>
+    <footer><span>House Inventory Logger</span><span>·</span><span>Browser-based and device-local</span></footer>
+  </div>
+
+  <div class="modal-backdrop" id="scanner-modal" hidden><div class="scanner-modal" role="dialog" aria-modal="true" aria-labelledby="scanner-title"><div class="modal-top"><div><p class="eyebrow">Barcode scanner</p><h2 id="scanner-title">Point your camera at a barcode</h2></div><button class="close-button" id="close-scanner" aria-label="Close scanner">×</button></div><div class="video-frame"><video id="scanner-video" autoplay playsinline muted></video><div class="scan-guide"><span></span></div><div class="scanner-message" id="scanner-message">Starting camera…</div></div><p class="modal-hint">Keep the barcode inside the box. If scanning is unavailable, close this window and type the UPC instead.</p></div></div>
+  <div class="toast" id="toast" role="status"></div>
+  <script src="app.js"></script>
+</body>
+</html>
