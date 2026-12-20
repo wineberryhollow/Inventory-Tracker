@@ -19,3 +19,7 @@
 .scanner-message {
   pointer-events: none;
 }
+
+.scan-guide {
+  display: none;
+}
