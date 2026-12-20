@@ -22,9 +22,29 @@ python3 -m http.server 8080 --bind 0.0.0.0
 
 Open `http://localhost:8080` on the laptop. A phone on the same Wi-Fi can reach it at the laptop's local IP address, but phone browsers commonly block camera access on plain `http://` pages. For camera scanning, use the free hosted version below or a secure local tunnel such as `cloudflared tunnel --url http://localhost:8080`.
 
-## Free hosting
+## GitHub Pages hosting
 
-The folder is static and can be hosted for free on GitHub Pages, Netlify Drop, Cloudflare Pages, or any other static host. Upload the contents of `inventory-logger` as the site root. The easiest option is to drag this folder into Netlify Drop; the resulting HTTPS URL can be opened on your phone and will allow camera permission. Keep in mind that browser storage is device-specific: an inventory entered on the phone is not automatically shared with the laptop. Export from one device and import on the other when needed.
+This app is published as a static GitHub Pages site. GitHub Pages serves the HTML, CSS, and JavaScript over HTTPS, which allows supported phone browsers to request camera access.
+
+For a separate repository named `house-inventory-logger`, the default address is:
+
+```text
+https://YOUR-GITHUB-USERNAME.github.io/house-inventory-logger/
+```
+
+If the app is inside an `inventory-logger` subfolder of a larger repository, include that folder in the URL:
+
+```text
+https://YOUR-GITHUB-USERNAME.github.io/REPOSITORY-NAME/inventory-logger/
+```
+
+To publish updates, push the changed files to the GitHub Pages source branch. GitHub automatically rebuilds the site, usually within a few minutes. A custom domain can be configured under the repository's **Settings → Pages** screen. A subdomain such as `tracker.example.com` is usually the simplest option when the main domain already hosts another website.
+
+GitHub Pages hosts the app code, not your inventory. The repository should not contain personal inventory spreadsheets. The app stores working data in browser `localStorage`, so each device has its own copy.
+
+## Moving inventory between devices
+
+To continue on another device, use the app's **Download file** button on the first device, save the `.xlsx` or `.csv` file to iCloud Drive, Google Drive, Dropbox, or another cloud drive, then use **Import file** on the second device. Matching UPCs are merged into the existing inventory.
 
 ## Import columns
 
