@@ -4,7 +4,7 @@ A standalone, phone-friendly inventory logger for year-end household inventory. 
 
 ## Features
 
-- Scan UPC/EAN barcodes with a live phone camera using `html5-qrcode` first, with Quagga2 and native `BarcodeDetector` as fallbacks.
+- Scan UPC/EAN barcodes with native `BarcodeDetector` when supported, then a live `html5-qrcode` camera fallback, with Quagga2 as a final fallback.
 - Enter a UPC manually when camera scanning is unavailable.
 - Look up product name, brand, and category from UPCitemdb when a match exists; all fields remain editable.
 - Enter quantity and your own cost basis per unit; the row total is calculated automatically.
@@ -50,4 +50,4 @@ To continue on another device, use the app's **Download file** button on the fir
 
 The importer recognizes common names such as `UPC`, `Barcode`, `GTIN`, `Description`, `Product`, `Quantity`, `Qty`, `Cost Per Unit`, `Unit Cost`, `Total Cost`, `Brand`, and `Category`.
 
-Product lookup uses a device-local UPC history first. Successful online lookups, manually completed items, and imported rows are remembered by UPC and reused before contacting UPCitemdb. New lookups use `proxy.cors.dev` to reach UPCitemdb from the browser, with a direct UPCitemdb fallback if the proxy is unavailable. UPCitemdb’s free Explorer plan allows 100 combined requests per day and up to 6 lookup requests per minute, so avoid repeatedly tapping lookup for the same code. Camera scanning uses the live `html5-qrcode` camera path first on every supported browser, including Chrome on iPhone, with a faster native `BarcodeDetector` path when supported; Quagga2 and the native fallback remain available. The first successful live or photo read is accepted immediately.
+Product lookup uses a device-local UPC history first. Successful online lookups, manually completed items, and imported rows are remembered by UPC and reused before contacting UPCitemdb. New lookups use `proxy.cors.dev` to reach UPCitemdb from the browser, with a direct UPCitemdb fallback if the proxy is unavailable. UPCitemdb’s free Explorer plan allows 100 combined requests per day and up to 6 lookup requests per minute, so avoid repeatedly tapping lookup for the same code. Camera scanning uses the native `BarcodeDetector` path first when supported, then live `html5-qrcode`, with Quagga2 as a final fallback. The first successful live or photo read is accepted immediately.

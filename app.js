@@ -12,12 +12,34 @@ function loadItems() {
 }
 function loadUpcCache() { try { const parsed = JSON.parse(localStorage.getItem(UPC_CACHE_KEY) || '{}'); return parsed && typeof parsed === 'object' ? parsed : {}; } catch { return {}; } }
 function loadUpcHistory() { try { const parsed = JSON.parse(localStorage.getItem(UPC_HISTORY_KEY) || '{}'); return parsed && typeof parsed === 'object' ? parsed : {}; } catch { return {}; } }
+function cleanProductDescription(value) {
+  let description = String(value || '').replace(/<[^>]+>/g, ' ').replace(/&nbsp;/gi, ' ').replace(/\s+/g, ' ').trim();
+  description = description.replace(/^bring the excitement and wonder of\s+(?:the\s+)?/i, '').replace(/^experience the excitement and wonder of\s+(?:the\s+)?/i, '').replace(/^discover the excitement and wonder of\s+(?:the\s+)?/i, '');
+  description = description.replace(/\s+(?:to|for) your (?:collection|home|shelf)\b.*$/i, '').replace(/[.!?]+$/, '').trim();
+  return description;
+}
+function productBrand(product) { return String(product.brands || product.brand || '').split(',')[0].trim(); }
+function productCategory(product) { return (Array.isArray(product.categories) ? product.categories[0] : String(product.categories || product.category || '').split(',')[0]).trim(); }
+function productDescription(product) {
+  const raw = product.title || product.product_name || product.name || product.productName || product.description || '';
+  const description = cleanProductDescription(raw);
+  const brand = productBrand(product);
+  return brand && description && !description.toLowerCase().startsWith(brand.toLowerCase()) ? `${brand} ${description}` : description;
+}
 function rememberUpc(upc, product, source = 'local inventory') {
-  const description = product.description || product.product_name || product.title || product.name || product.productName || '';
+  const description = productDescription(product);
   if (!upc || !description) return;
   const history = loadUpcHistory();
-  history[upc] = { description, brand: product.brands || product.brand || '', category: product.categories ? product.categories.split(',')[0].trim() : (product.category || ''), source, savedAt: Date.now() };
+  history[upc] = { description, brand: productBrand(product), category: productCategory(product), source, savedAt: Date.now() };
   localStorage.setItem(UPC_HISTORY_KEY, JSON.stringify(history));
+}
+function cleanSavedDescriptions() {
+  let changed = false;
+  state.items.forEach(item => {
+    const description = productDescription(item);
+    if (description && description !== item.description) { item.description = description; changed = true; }
+  });
+  if (changed) localStorage.setItem(STORAGE_KEY, JSON.stringify(state.items));
 }
 function saveItems() { localStorage.setItem(STORAGE_KEY, JSON.stringify(state.items)); render(); }
 function showToast(message) { const toast = $('toast'); toast.textContent = message; toast.classList.add('show'); clearTimeout(showToast.timer); showToast.timer = setTimeout(() => toast.classList.remove('show'), 2600); }
@@ -39,11 +61,11 @@ function render() {
 }
 
 function fillProductDetails(product, source) {
-  const description = product.description || product.product_name || product.title || product.name || product.productName || '';
+  const description = productDescription(product);
   if (!description) return false;
   $('description-input').value = description;
-  $('brand-input').value = product.brands || product.brand || '';
-  $('category-input').value = product.categories ? product.categories.split(',')[0].trim() : (product.category || '');
+  $('brand-input').value = productBrand(product);
+  $('category-input').value = productCategory(product);
   setLookup(`Product details found via ${source} · please confirm`);
   return true;
 }
@@ -186,12 +208,13 @@ function normalizeBarcode(value) { return String(value || '').replace(/\D/g, '')
 function handleDecodedBarcode(value) { const upc = normalizeBarcode(value); if (upc.length < 8 || state.scanLocked) return; state.scanLocked = true; $('upc-input').value = upc; closeScanner(); lookupProduct(); }
 function handleQuaggaDetected(result) { handleDecodedBarcode(result?.codeResult?.code); }
 async function scanBarcodePhoto(file) { if (!file || !window.Html5Qrcode) return; $('scanner-modal').hidden = false; $('scanner-message').textContent = 'Reading barcode photo…'; const photoScanner = new Html5Qrcode('scanner-reader'); try { const reading = normalizeBarcode(await photoScanner.scanFile(file, true)); await photoScanner.clear(); $('barcode-photo-input').value = ''; handleDecodedBarcode(reading); } catch { try { await photoScanner.clear(); } catch {} $('barcode-photo-input').value = ''; $('scanner-message').textContent = 'Could not read that barcode. Take a closer, brighter photo or type the UPC.'; } }
-async function startHtml5Scanner() { state.scanner = new Html5Qrcode('scanner-reader'); const config = { fps: 20, qrbox: { width: 360, height: 200 }, disableFlip: true, useBarCodeDetectorIfSupported: true }; if (window.Html5QrcodeSupportedFormats) config.formatsToSupport = [Html5QrcodeSupportedFormats.UPC_A, Html5QrcodeSupportedFormats.UPC_E, Html5QrcodeSupportedFormats.EAN_13, Html5QrcodeSupportedFormats.EAN_8]; try { await state.scanner.start({ facingMode: 'environment' }, config, handleDecodedBarcode, () => {}); } catch (error) { try { await state.scanner.clear(); } catch {} state.scanner = null; throw error; } }
+async function startHtml5Scanner() { state.scanner = new Html5Qrcode('scanner-reader'); const config = { fps: 20, qrbox: (viewfinderWidth, viewfinderHeight) => { const size = Math.min(viewfinderWidth, viewfinderHeight, 320); return { width: size, height: size }; }, disableFlip: true, useBarCodeDetectorIfSupported: true }; if (window.Html5QrcodeSupportedFormats) config.formatsToSupport = [Html5QrcodeSupportedFormats.UPC_A, Html5QrcodeSupportedFormats.UPC_E, Html5QrcodeSupportedFormats.EAN_13, Html5QrcodeSupportedFormats.EAN_8]; try { await state.scanner.start({ facingMode: 'environment' }, config, handleDecodedBarcode, () => {}); } catch (error) { try { await state.scanner.clear(); } catch {} state.scanner = null; throw error; } }
+async function startNativeScanner() { if (!window.BarcodeDetector) throw new Error('Native barcode detection unavailable'); state.stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false }); $('scanner-video').hidden = false; $('scanner-video').srcObject = state.stream; state.detector = new BarcodeDetector({formats:['upc_a','upc_e','ean_13','ean_8']}); scanLoop(); }
 async function startQuagga() { return new Promise((resolve, reject) => { window.Quagga.init({ inputStream: { name: 'Live', type: 'LiveStream', target: document.querySelector('#scanner-reader'), constraints: { facingMode: 'environment', width: { min: 640, ideal: 1280 }, height: { min: 480, ideal: 720 } } }, decoder: { readers: ['upc_reader', 'upc_e_reader', 'ean_reader', 'ean_8_reader'] }, locate: true }, error => { if (error) { reject(error); return; } window.Quagga.onDetected(handleQuaggaDetected); window.Quagga.start(); state.quaggaActive = true; resolve(); }); }); }
-async function openScanner() { $('scanner-modal').hidden = false; state.scanLocked = false; $('scanner-message').textContent = 'Starting live camera…'; state.scanTimeout = setTimeout(() => { if (!$('scanner-modal').hidden) $('scanner-message').textContent = 'No barcode found yet — keep it inside the box.'; }, 12000); try { if (!navigator.mediaDevices?.getUserMedia) throw new Error('Camera unavailable'); if (window.Html5Qrcode) { try { await startHtml5Scanner(); $('scanner-message').textContent = 'Scanning live… hold the barcode inside the box'; return; } catch {} } if (window.Quagga) { await startQuagga(); $('scanner-message').textContent = 'Scanning live… hold the barcode inside the box'; return; } state.stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' } }, audio: false }); $('scanner-video').hidden = false; $('scanner-video').srcObject = state.stream; if ('BarcodeDetector' in window) { state.detector = new BarcodeDetector({formats:['upc_a','upc_e','ean_13','ean_8','code_128']}); $('scanner-message').textContent = 'Scanning live… hold the barcode inside the box'; scanLoop(); } else $('scanner-message').textContent = 'Live camera scanning is unavailable in this browser. Type the UPC manually.'; } catch { $('scanner-message').textContent = 'The live scanner could not start. Check camera permission and try again.'; } }
+async function openScanner() { $('scanner-modal').hidden = false; state.scanLocked = false; $('scanner-message').textContent = 'Starting live camera…'; state.scanTimeout = setTimeout(() => { if (!$('scanner-modal').hidden) $('scanner-message').textContent = 'No barcode found yet — keep it inside the box.'; }, 12000); try { if (!navigator.mediaDevices?.getUserMedia) throw new Error('Camera unavailable'); if (window.BarcodeDetector) { try { await startNativeScanner(); $('scanner-message').textContent = 'Scanning live… hold the barcode inside the box'; return; } catch { if (state.stream) state.stream.getTracks().forEach(track => track.stop()); state.stream = null; $('scanner-video').srcObject = null; $('scanner-video').hidden = true; } } if (window.Html5Qrcode) { try { await startHtml5Scanner(); $('scanner-message').textContent = 'Scanning live… hold the barcode inside the box'; return; } catch {} } if (window.Quagga) { await startQuagga(); $('scanner-message').textContent = 'Scanning live… hold the barcode inside the box'; return; } $('scanner-message').textContent = 'Live camera scanning is unavailable in this browser. Type the UPC manually.'; } catch { $('scanner-message').textContent = 'The live scanner could not start. Check camera permission and try again.'; } }
 async function scanLoop() { if (!$('scanner-modal').hidden && state.detector && state.stream) { try { const codes = await state.detector.detect($('scanner-video')); if (codes[0]?.rawValue) handleDecodedBarcode(codes[0].rawValue); } catch {} state.scanTimer = requestAnimationFrame(scanLoop); } }
 async function closeScanner() { if (state.scanTimer) cancelAnimationFrame(state.scanTimer); if (state.scanTimeout) clearTimeout(state.scanTimeout); if (state.quaggaActive && window.Quagga) { try { window.Quagga.offDetected(handleQuaggaDetected); window.Quagga.stop(); } catch {} state.quaggaActive = false; } if (state.scanner) { try { await state.scanner.stop(); await state.scanner.clear(); } catch {} state.scanner = null; } if (state.stream) state.stream.getTracks().forEach(track => track.stop()); state.stream = null; $('scanner-video').srcObject = null; $('scanner-video').hidden = true; $('scanner-modal').hidden = true; }
 
 document.addEventListener('input', event => { if (['quantity-input','cost-input'].includes(event.target.id)) updateEntryTotal(); if (event.target.id === 'search-input') render(); });
 $('add-button').addEventListener('click', addItem); $('lookup-button').addEventListener('click', lookupProduct); $('scan-button').addEventListener('click', openScanner); $('photo-scan-button').addEventListener('click', () => $('barcode-photo-input').click()); $('barcode-photo-input').addEventListener('change', event => scanBarcodePhoto(event.target.files[0])); $('close-scanner').addEventListener('click', closeScanner); $('scanner-modal').addEventListener('click', event => { if (event.target === $('scanner-modal')) closeScanner(); }); $('upc-input').addEventListener('change', () => { $('upc-input').value = $('upc-input').value.replace(/\D/g, ''); }); $('import-file').addEventListener('change', event => { if (event.target.files[0]) handleImport(event.target.files[0]); }); $('export-button').addEventListener('click', exportExcel); $('download-button').addEventListener('click', exportExcel); $('inventory-body').addEventListener('click', event => { const button = event.target.closest('[data-delete]'); if (!button) return; state.items = state.items.filter(item => item.id !== button.dataset.delete); saveItems(); showToast('Item removed'); }); $('clear-button').addEventListener('click', () => { if (!state.items.length || confirm('Clear the entire inventory on this device?')) { state.items = []; saveItems(); showToast('Inventory cleared'); } });
-render(); updateEntryTotal();
+cleanSavedDescriptions(); render(); updateEntryTotal();

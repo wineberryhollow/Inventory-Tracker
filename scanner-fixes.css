@@ -44,20 +44,18 @@
   z-index: 2;
   left: 50%;
   top: 50%;
-  width: 78%;
-  height: 34%;
+  width: min(100%, 320px);
+  max-height: 100%;
+  aspect-ratio: 1;
   transform: translate(-50%, -50%);
-  border: 3px solid #d6f47c;
-  border-radius: 10px;
-  box-shadow: 0 0 0 999px rgba(16, 42, 37, .35);
   pointer-events: none;
 }
 
 .scan-target::after {
   content: "";
   position: absolute;
-  left: 0;
-  right: 0;
+  left: 8%;
+  right: 8%;
   top: 50%;
   height: 2px;
   background: #d6f47c;
