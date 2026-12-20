@@ -84,8 +84,8 @@ async function lookupProduct() {
   }
   const endpoint = `https://api.upcitemdb.com/prod/trial/lookup?upc=${encodeURIComponent(upc)}`;
   const attempts = [
-    { url: endpoint, source: 'UPCitemdb' },
-    { url: `https://proxy.cors.dev/${endpoint}`, source: 'UPCitemdb via browser fallback', timeoutMs: 20000 }
+    { url: `https://proxy.cors.dev/${endpoint}`, source: 'UPCitemdb via browser fallback', timeoutMs: 20000 },
+    { url: endpoint, source: 'UPCitemdb' }
   ];
   let lastError;
   for (const attempt of attempts) {
@@ -108,11 +108,15 @@ async function lookupProduct() {
         return;
       }
       lastError = error;
+      if (error.code === 'TOO_FAST' || error.code === 'EXCEED_LIMIT' || /429/.test(error.message || '')) break;
     }
   }
-  const isRateLimited = /429|TOO_FAST|EXCEED_LIMIT/i.test(lastError?.message || '');
-  setLookup(isRateLimited
-    ? 'UPCitemdb rate limit reached. Wait a minute, then try again.'
+  const isTooFast = lastError?.code === 'TOO_FAST' || /TOO_FAST/i.test(lastError?.message || '');
+  const isDailyLimit = lastError?.code === 'EXCEED_LIMIT' || /EXCEED_LIMIT/i.test(lastError?.message || '');
+  setLookup(isTooFast
+    ? 'UPCitemdb is throttling requests. Wait about a minute before trying again.'
+    : isDailyLimit
+      ? 'UPCitemdb’s free daily limit has been reached. Try again tomorrow or enter the description manually.'
     : 'UPCitemdb could not be reached from this browser. Try again or enter the description manually.', 'error');
 }
 
