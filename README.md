@@ -4,9 +4,9 @@ A standalone, phone-friendly inventory logger for year-end household inventory. 
 
 ## Features
 
-- Scan UPC/EAN barcodes with a phone camera using a broad mobile-browser fallback, with native `BarcodeDetector` as a fallback when available.
+- Scan UPC/EAN barcodes with a live phone camera using `html5-qrcode` first, with Quagga2 and native `BarcodeDetector` as fallbacks.
 - Enter a UPC manually when camera scanning is unavailable.
-- Look up product name, brand, and category from Open Food Facts when a match exists; all fields remain editable.
+- Look up product name, brand, and category from UPCitemdb when a match exists; all fields remain editable.
 - Enter quantity and your own cost basis per unit; the row total is calculated automatically.
 - Keep data in browser `localStorage` on the device where it is entered.
 - Import an existing `.csv`, `.xlsx`, or `.xls` file and merge matching UPCs.
@@ -50,4 +50,4 @@ To continue on another device, use the app's **Download file** button on the fir
 
 The importer recognizes common names such as `UPC`, `Barcode`, `GTIN`, `Description`, `Product`, `Quantity`, `Qty`, `Cost Per Unit`, `Unit Cost`, `Total Cost`, `Brand`, and `Category`.
 
-Product lookup uses UPCitemdb. The app first checks a local cache, then calls UPCitemdb directly, and finally retries through a CORS-safe fallback proxy when the browser blocks the direct request. Successful UPCitemdb responses are cached on that device so repeated scans do not consume another lookup. UPCitemdb’s free Explorer plan allows 100 combined requests per day, with burst limits, so avoid repeatedly tapping lookup for the same code. Camera scanning uses the `html5-qrcode` and `Quagga2` browser libraries from their public CDNs, so the first scan needs an internet connection.
+Product lookup uses UPCitemdb. The app first checks a local cache, then calls UPCitemdb directly, and finally retries through `proxy.cors.dev` when the browser blocks the direct request because of CORS. Successful UPCitemdb responses are cached on that device so repeated scans do not consume another lookup. UPCitemdb’s free Explorer plan allows 100 combined requests per day, with burst limits, so avoid repeatedly tapping lookup for the same code. Camera scanning uses the live `html5-qrcode` camera path first on every supported browser, including Chrome on iPhone; Quagga2 and native `BarcodeDetector` are fallbacks. It requires three matching live reads before accepting a barcode; photo scans require two matching reads out of three attempts.

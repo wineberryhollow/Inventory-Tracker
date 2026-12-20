@@ -1,6 +1,6 @@
 const STORAGE_KEY = 'house-inventory-logger-v1';
 const UPC_CACHE_KEY = 'inventory-upcitemdb-cache-v1';
-const state = { items: loadItems(), stream: null, detector: null, scanTimer: null, scanner: null, scanTimeout: null, quaggaActive: false };
+const state = { items: loadItems(), stream: null, detector: null, scanTimer: null, scanner: null, scanTimeout: null, quaggaActive: false, scanCandidates: [], lastDetectionAt: 0 };
 const $ = (id) => document.getElementById(id);
 const money = (value) => `$${(Number(value) || 0).toFixed(2)}`;
 const integer = (value) => Math.max(0, Math.round(Number(value) || 0));
@@ -47,12 +47,13 @@ const knownProducts = {
   }
 };
 
-async function fetchLookupJson(url) {
+async function fetchLookupJson(url, timeoutMs = 8000) {
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 8000);
+  const timeout = setTimeout(() => controller.abort(), timeoutMs);
   try {
     const response = await fetch(url, {
       headers: { Accept: 'application/json' },
+      credentials: 'omit',
       signal: controller.signal
     });
     let data = null;
@@ -84,12 +85,12 @@ async function lookupProduct() {
   const endpoint = `https://api.upcitemdb.com/prod/trial/lookup?upc=${encodeURIComponent(upc)}`;
   const attempts = [
     { url: endpoint, source: 'UPCitemdb' },
-    { url: `https://api.allorigins.win/raw?url=${encodeURIComponent(endpoint)}`, source: 'UPCitemdb via secure fallback' }
+    { url: `https://proxy.cors.dev/${endpoint}`, source: 'UPCitemdb via browser fallback', timeoutMs: 20000 }
   ];
   let lastError;
   for (const attempt of attempts) {
     try {
-      const data = await fetchLookupJson(attempt.url);
+      const data = await fetchLookupJson(attempt.url, attempt.timeoutMs);
       if (data.code === 'OK' && data.items?.[0]) {
         cache[upc] = { item: data.items[0], savedAt: Date.now() };
         localStorage.setItem(UPC_CACHE_KEY, JSON.stringify(cache));
@@ -148,14 +149,37 @@ function exportExcel() { if (!state.items.length) { showToast('Add an item befor
 
 async function handleImport(file) { try { const buffer = await file.arrayBuffer(); if (/\.xlsx?$/.test(file.name.toLowerCase())) { if (!window.XLSX) throw new Error('Excel support needs an internet connection.'); const workbook = XLSX.read(buffer, {type:'array'}); const rows = XLSX.utils.sheet_to_json(workbook.Sheets[workbook.SheetNames[0]], {header:1, defval:''}); importRows(rows, file.name); } else importRows(parseCSV(new TextDecoder().decode(buffer)), file.name); } catch (error) { showToast(error.message || 'Could not import that file.'); } $('import-file').value = ''; }
 
-function handleDecodedBarcode(value) { const upc = String(value || '').replace(/\D/g, ''); if (upc.length < 8) return; $('upc-input').value = upc; closeScanner(); lookupProduct(); }
-function handleQuaggaDetected(result) { handleDecodedBarcode(result?.codeResult?.code); }
-function isChromeOnIOS() { return /CriOS/i.test(navigator.userAgent); }
-async function scanBarcodePhoto(file) { if (!file || !window.Html5Qrcode) return; $('scanner-modal').hidden = false; $('scanner-message').textContent = 'Reading barcode photo…'; const photoScanner = new Html5Qrcode('scanner-reader'); try { const decoded = await photoScanner.scanFile(file, true); await photoScanner.clear(); $('barcode-photo-input').value = ''; handleDecodedBarcode(decoded); } catch { try { await photoScanner.clear(); } catch {} $('barcode-photo-input').value = ''; $('scanner-message').textContent = 'Could not read that photo. Take a closer, brighter photo of the printed barcode or type the UPC.'; } }
+function normalizeBarcode(value) { return String(value || '').replace(/\D/g, ''); }
+function hasValidCheckDigit(upc) {
+  if (![12, 13, 14].includes(upc.length)) return true;
+  let sum = 0;
+  for (let index = upc.length - 2, weight = 3; index >= 0; index--, weight = weight === 3 ? 1 : 3) sum += Number(upc[index]) * weight;
+  return (10 - (sum % 10)) % 10 === Number(upc.at(-1));
+}
+function handleDecodedBarcode(value) { const upc = normalizeBarcode(value); if (upc.length < 8) return; $('upc-input').value = upc; closeScanner(); lookupProduct(); }
+function recordBarcodeDetection(value) {
+  const upc = normalizeBarcode(value);
+  if (upc.length < 8) return;
+  if (!hasValidCheckDigit(upc)) {
+    $('scanner-message').textContent = 'Barcode read rejected — checking the barcode again…';
+    return;
+  }
+  const now = Date.now();
+  if (now - state.lastDetectionAt < 120) return;
+  state.lastDetectionAt = now;
+  state.scanCandidates = state.scanCandidates.filter(candidate => now - candidate.time < 2200);
+  state.scanCandidates.push({ upc, time: now });
+  const count = state.scanCandidates.filter(candidate => candidate.upc === upc).length;
+  $('scanner-message').textContent = `Confirming barcode… ${count} of 3 matching reads`;
+  if (count >= 3) handleDecodedBarcode(upc);
+}
+function handleQuaggaDetected(result) { recordBarcodeDetection(result?.codeResult?.code); }
+async function scanBarcodePhoto(file) { if (!file || !window.Html5Qrcode) return; $('scanner-modal').hidden = false; $('scanner-message').textContent = 'Verifying barcode photo…'; const photoScanner = new Html5Qrcode('scanner-reader'); const readings = []; try { for (let attempt = 0; attempt < 3; attempt++) { try { const reading = normalizeBarcode(await photoScanner.scanFile(file, true)); if (reading.length >= 8 && hasValidCheckDigit(reading)) readings.push(reading); } catch {} } const counts = readings.reduce((result, value) => { result[value] = (result[value] || 0) + 1; return result; }, {}); const match = Object.entries(counts).sort((a, b) => b[1] - a[1])[0]; if (match && match[1] >= 2) { await photoScanner.clear(); $('barcode-photo-input').value = ''; handleDecodedBarcode(match[0]); return; } throw new Error('The photo did not produce two matching reads.'); } catch { try { await photoScanner.clear(); } catch {} $('barcode-photo-input').value = ''; $('scanner-message').textContent = 'Could not confirm that barcode. Take a closer, brighter photo of the printed barcode or type the UPC.'; } }
+async function startHtml5Scanner() { state.scanner = new Html5Qrcode('scanner-reader'); const config = { fps: 12, qrbox: { width: 320, height: 180 }, disableFlip: true }; if (window.Html5QrcodeSupportedFormats) config.formatsToSupport = [Html5QrcodeSupportedFormats.UPC_A, Html5QrcodeSupportedFormats.UPC_E, Html5QrcodeSupportedFormats.EAN_13, Html5QrcodeSupportedFormats.EAN_8]; try { await state.scanner.start({ facingMode: 'environment' }, config, recordBarcodeDetection, () => {}); } catch (error) { try { await state.scanner.clear(); } catch {} state.scanner = null; throw error; } }
 async function startQuagga() { return new Promise((resolve, reject) => { window.Quagga.init({ inputStream: { name: 'Live', type: 'LiveStream', target: document.querySelector('#scanner-reader'), constraints: { facingMode: 'environment', width: { min: 640, ideal: 1280 }, height: { min: 480, ideal: 720 } } }, decoder: { readers: ['upc_reader', 'upc_e_reader', 'ean_reader', 'ean_8_reader'] }, locate: true }, error => { if (error) { reject(error); return; } window.Quagga.onDetected(handleQuaggaDetected); window.Quagga.start(); state.quaggaActive = true; resolve(); }); }); }
-async function openScanner() { $('scanner-modal').hidden = false; $('scanner-message').textContent = 'Starting camera…'; if (isChromeOnIOS()) { $('scanner-message').textContent = 'Use the camera to take a barcode photo…'; $('barcode-photo-input').click(); return; } state.scanTimeout = setTimeout(() => { if (!$('scanner-modal').hidden) $('scanner-message').textContent = 'No barcode found yet — try a printed UPC or type it manually.'; }, 12000); try { if (!navigator.mediaDevices?.getUserMedia) throw new Error('Camera unavailable'); if (window.Quagga) { await startQuagga(); $('scanner-message').textContent = 'Scanning…'; return; } if (window.Html5Qrcode) { state.scanner = new Html5Qrcode('scanner-reader'); const config = { fps: 12, qrbox: { width: 320, height: 180 }, disableFlip: true }; if (window.Html5QrcodeSupportedFormats) config.formatsToSupport = [Html5QrcodeSupportedFormats.UPC_A, Html5QrcodeSupportedFormats.UPC_E, Html5QrcodeSupportedFormats.EAN_13, Html5QrcodeSupportedFormats.EAN_8]; await state.scanner.start({ facingMode: 'environment' }, config, handleDecodedBarcode, () => {}); $('scanner-message').textContent = 'Scanning…'; return; } state.stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' } }, audio: false }); $('scanner-video').hidden = false; $('scanner-video').srcObject = state.stream; if ('BarcodeDetector' in window) { state.detector = new BarcodeDetector({formats:['upc_a','upc_e','ean_13','ean_8','code_128']}); $('scanner-message').textContent = 'Scanning…'; scanLoop(); } else $('scanner-message').textContent = 'Camera scanning is unavailable in this browser. Type the UPC manually.'; } catch { $('scanner-message').textContent = 'The scanner could not start. Close this window and type the UPC manually.'; } }
-async function scanLoop() { if (!$('scanner-modal').hidden && state.detector && state.stream) { try { const codes = await state.detector.detect($('scanner-video')); if (codes[0]?.rawValue) { $('upc-input').value = codes[0].rawValue.replace(/\D/g, ''); closeScanner(); lookupProduct(); return; } } catch {} state.scanTimer = requestAnimationFrame(scanLoop); } }
-async function closeScanner() { if (state.scanTimer) cancelAnimationFrame(state.scanTimer); if (state.scanTimeout) clearTimeout(state.scanTimeout); if (state.quaggaActive && window.Quagga) { try { window.Quagga.offDetected(handleQuaggaDetected); window.Quagga.stop(); } catch {} state.quaggaActive = false; } if (state.scanner) { try { await state.scanner.stop(); await state.scanner.clear(); } catch {} state.scanner = null; } if (state.stream) state.stream.getTracks().forEach(track => track.stop()); state.stream = null; $('scanner-video').srcObject = null; $('scanner-video').hidden = true; $('scanner-modal').hidden = true; }
+async function openScanner() { $('scanner-modal').hidden = false; state.scanCandidates = []; state.lastDetectionAt = 0; $('scanner-message').textContent = 'Starting live camera…'; state.scanTimeout = setTimeout(() => { if (!$('scanner-modal').hidden) $('scanner-message').textContent = 'No confirmed barcode yet — hold steady and keep the barcode inside the box.'; }, 12000); try { if (!navigator.mediaDevices?.getUserMedia) throw new Error('Camera unavailable'); if (window.Html5Qrcode) { try { await startHtml5Scanner(); $('scanner-message').textContent = 'Scanning live… hold steady for 3 matching reads'; return; } catch {} } if (window.Quagga) { await startQuagga(); $('scanner-message').textContent = 'Scanning live… hold steady for 3 matching reads'; return; } state.stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' } }, audio: false }); $('scanner-video').hidden = false; $('scanner-video').srcObject = state.stream; if ('BarcodeDetector' in window) { state.detector = new BarcodeDetector({formats:['upc_a','upc_e','ean_13','ean_8','code_128']}); $('scanner-message').textContent = 'Scanning live… hold steady for 3 matching reads'; scanLoop(); } else $('scanner-message').textContent = 'Live camera scanning is unavailable in this browser. Type the UPC manually.'; } catch { $('scanner-message').textContent = 'The live scanner could not start. Check camera permission and try again.'; } }
+async function scanLoop() { if (!$('scanner-modal').hidden && state.detector && state.stream) { try { const codes = await state.detector.detect($('scanner-video')); if (codes[0]?.rawValue) recordBarcodeDetection(codes[0].rawValue); } catch {} state.scanTimer = requestAnimationFrame(scanLoop); } }
+async function closeScanner() { if (state.scanTimer) cancelAnimationFrame(state.scanTimer); if (state.scanTimeout) clearTimeout(state.scanTimeout); if (state.quaggaActive && window.Quagga) { try { window.Quagga.offDetected(handleQuaggaDetected); window.Quagga.stop(); } catch {} state.quaggaActive = false; } if (state.scanner) { try { await state.scanner.stop(); await state.scanner.clear(); } catch {} state.scanner = null; } if (state.stream) state.stream.getTracks().forEach(track => track.stop()); state.stream = null; state.scanCandidates = []; state.lastDetectionAt = 0; $('scanner-video').srcObject = null; $('scanner-video').hidden = true; $('scanner-modal').hidden = true; }
 
 document.addEventListener('input', event => { if (['quantity-input','cost-input'].includes(event.target.id)) updateEntryTotal(); if (event.target.id === 'search-input') render(); });
 $('add-button').addEventListener('click', addItem); $('lookup-button').addEventListener('click', lookupProduct); $('scan-button').addEventListener('click', openScanner); $('photo-scan-button').addEventListener('click', () => $('barcode-photo-input').click()); $('barcode-photo-input').addEventListener('change', event => scanBarcodePhoto(event.target.files[0])); $('close-scanner').addEventListener('click', closeScanner); $('scanner-modal').addEventListener('click', event => { if (event.target === $('scanner-modal')) closeScanner(); }); $('upc-input').addEventListener('change', () => { $('upc-input').value = $('upc-input').value.replace(/\D/g, ''); }); $('import-file').addEventListener('change', event => { if (event.target.files[0]) handleImport(event.target.files[0]); }); $('export-button').addEventListener('click', exportExcel); $('download-button').addEventListener('click', exportExcel); $('inventory-body').addEventListener('click', event => { const button = event.target.closest('[data-delete]'); if (!button) return; state.items = state.items.filter(item => item.id !== button.dataset.delete); saveItems(); showToast('Item removed'); }); $('clear-button').addEventListener('click', () => { if (!state.items.length || confirm('Clear the entire inventory on this device?')) { state.items = []; saveItems(); showToast('Inventory cleared'); } });
