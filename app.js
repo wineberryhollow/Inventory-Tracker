@@ -1,4 +1,5 @@
 const STORAGE_KEY = 'house-inventory-logger-v1';
+const UPC_CACHE_KEY = 'inventory-upcitemdb-cache-v1';
 const state = { items: loadItems(), stream: null, detector: null, scanTimer: null, scanner: null, scanTimeout: null, quaggaActive: false };
 const $ = (id) => document.getElementById(id);
 const money = (value) => `$${(Number(value) || 0).toFixed(2)}`;
@@ -8,6 +9,7 @@ const esc = (value) => String(value ?? '').replace(/[&<>'"]/g, char => ({'&':'&a
 function loadItems() {
   try { const parsed = JSON.parse(localStorage.getItem(STORAGE_KEY) || '[]'); return Array.isArray(parsed) ? parsed : []; } catch { return []; }
 }
+function loadUpcCache() { try { const parsed = JSON.parse(localStorage.getItem(UPC_CACHE_KEY) || '{}'); return parsed && typeof parsed === 'object' ? parsed : {}; } catch { return {}; } }
 function saveItems() { localStorage.setItem(STORAGE_KEY, JSON.stringify(state.items)); render(); }
 function showToast(message) { const toast = $('toast'); toast.textContent = message; toast.classList.add('show'); clearTimeout(showToast.timer); showToast.timer = setTimeout(() => toast.classList.remove('show'), 2600); }
 function setLookup(message, tone = '') { $('lookup-status').textContent = message; $('lookup-status').style.color = tone === 'error' ? '#e76f51' : ''; }
@@ -53,15 +55,17 @@ async function fetchLookupJson(url) {
       headers: { Accept: 'application/json' },
       signal: controller.signal
     });
-    if (!response.ok) throw new Error(`Lookup service returned ${response.status}`);
-    return await response.json();
+    let data = null;
+    try { data = await response.json(); } catch {}
+    if (!response.ok) {
+      const error = new Error(`${data?.code || 'Lookup service returned'} ${response.status}`);
+      error.code = data?.code;
+      throw error;
+    }
+    return data;
   } finally {
     clearTimeout(timeout);
   }
-}
-
-function noteLookupError(error) {
-  return /Lookup service returned \d+/.test(error?.message || '');
 }
 
 async function lookupProduct() {
@@ -72,36 +76,43 @@ async function lookupProduct() {
     fillProductDetails(knownProducts[upc], 'Inventory Tracker catalog');
     return;
   }
-  let serviceWorked = false;
-  try {
-    const data = await fetchLookupJson(`https://world.openfoodfacts.org/api/v2/product/${encodeURIComponent(upc)}.json`);
-    serviceWorked = true;
-    if (data.status === 1 && data.product) { fillProductDetails(data.product, 'Open Food Facts'); return; }
-  } catch (error) { if (noteLookupError(error)) serviceWorked = true; }
-  try {
-    const data = await fetchLookupJson(`https://world.openproductsfacts.org/api/v2/product/${encodeURIComponent(upc)}.json`);
-    serviceWorked = true;
-    if (data.status === 1 && data.product) { fillProductDetails(data.product, 'Open Products Facts'); return; }
-  } catch (error) { if (noteLookupError(error)) serviceWorked = true; }
-  try {
-    const data = await fetchLookupJson(`https://api.upcitemdb.com/prod/trial/lookup?upc=${encodeURIComponent(upc)}`);
-    serviceWorked = true;
-    if (data.items?.[0]) { fillProductDetails(data.items[0], 'UPCitemdb'); return; }
-  } catch (error) { if (noteLookupError(error)) serviceWorked = true; }
-  try {
-    const data = await fetchLookupJson(`https://www.gtinsearch.org/api/items/${encodeURIComponent(upc)}`);
-    serviceWorked = true;
-    if (fillProductDetails(data.item || data, 'GTINsearch')) return;
-  } catch (error) { if (noteLookupError(error)) serviceWorked = true; }
-  setLookup(serviceWorked
-    ? 'No catalog match. Search Google or enter the description manually.'
-    : 'Online catalogs are unavailable. Search Google or try again later.', 'error');
-}
-
-function searchGoogleForUpc() {
-  const upc = $('upc-input').value.replace(/\D/g, '');
-  if (!upc) { setLookup('Enter a UPC first.', 'error'); return; }
-  window.open(`https://www.google.com/search?q=${encodeURIComponent(`${upc} UPC product`)}`, '_blank', 'noopener');
+  const cache = loadUpcCache();
+  if (cache[upc]?.item) {
+    fillProductDetails(cache[upc].item, 'UPCitemdb cache');
+    return;
+  }
+  const endpoint = `https://api.upcitemdb.com/prod/trial/lookup?upc=${encodeURIComponent(upc)}`;
+  const attempts = [
+    { url: endpoint, source: 'UPCitemdb' },
+    { url: `https://api.allorigins.win/raw?url=${encodeURIComponent(endpoint)}`, source: 'UPCitemdb via secure fallback' }
+  ];
+  let lastError;
+  for (const attempt of attempts) {
+    try {
+      const data = await fetchLookupJson(attempt.url);
+      if (data.code === 'OK' && data.items?.[0]) {
+        cache[upc] = { item: data.items[0], savedAt: Date.now() };
+        localStorage.setItem(UPC_CACHE_KEY, JSON.stringify(cache));
+        fillProductDetails(data.items[0], attempt.source);
+        return;
+      }
+      if (data.code === 'NOT_FOUND' || data.total === 0) {
+        setLookup('UPCitemdb has no record for this barcode.', 'error');
+        return;
+      }
+      lastError = new Error(data.code || 'UPCitemdb returned no item');
+    } catch (error) {
+      if (error.code === 'NOT_FOUND') {
+        setLookup('UPCitemdb has no record for this barcode.', 'error');
+        return;
+      }
+      lastError = error;
+    }
+  }
+  const isRateLimited = /429|TOO_FAST|EXCEED_LIMIT/i.test(lastError?.message || '');
+  setLookup(isRateLimited
+    ? 'UPCitemdb rate limit reached. Wait a minute, then try again.'
+    : 'UPCitemdb could not be reached from this browser. Try again or enter the description manually.', 'error');
 }
 
 function clearForm() { ['upc-input','description-input','brand-input','category-input','cost-input'].forEach(id => $(id).value = ''); $('quantity-input').value = '1'; $('form-error').textContent = ''; setLookup(''); updateEntryTotal(); }
@@ -147,5 +158,5 @@ async function scanLoop() { if (!$('scanner-modal').hidden && state.detector && 
 async function closeScanner() { if (state.scanTimer) cancelAnimationFrame(state.scanTimer); if (state.scanTimeout) clearTimeout(state.scanTimeout); if (state.quaggaActive && window.Quagga) { try { window.Quagga.offDetected(handleQuaggaDetected); window.Quagga.stop(); } catch {} state.quaggaActive = false; } if (state.scanner) { try { await state.scanner.stop(); await state.scanner.clear(); } catch {} state.scanner = null; } if (state.stream) state.stream.getTracks().forEach(track => track.stop()); state.stream = null; $('scanner-video').srcObject = null; $('scanner-video').hidden = true; $('scanner-modal').hidden = true; }
 
 document.addEventListener('input', event => { if (['quantity-input','cost-input'].includes(event.target.id)) updateEntryTotal(); if (event.target.id === 'search-input') render(); });
-$('add-button').addEventListener('click', addItem); $('lookup-button').addEventListener('click', lookupProduct); $('google-search-button').addEventListener('click', searchGoogleForUpc); $('scan-button').addEventListener('click', openScanner); $('photo-scan-button').addEventListener('click', () => $('barcode-photo-input').click()); $('barcode-photo-input').addEventListener('change', event => scanBarcodePhoto(event.target.files[0])); $('close-scanner').addEventListener('click', closeScanner); $('scanner-modal').addEventListener('click', event => { if (event.target === $('scanner-modal')) closeScanner(); }); $('upc-input').addEventListener('change', () => { $('upc-input').value = $('upc-input').value.replace(/\D/g, ''); }); $('import-file').addEventListener('change', event => { if (event.target.files[0]) handleImport(event.target.files[0]); }); $('export-button').addEventListener('click', exportExcel); $('download-button').addEventListener('click', exportExcel); $('inventory-body').addEventListener('click', event => { const button = event.target.closest('[data-delete]'); if (!button) return; state.items = state.items.filter(item => item.id !== button.dataset.delete); saveItems(); showToast('Item removed'); }); $('clear-button').addEventListener('click', () => { if (!state.items.length || confirm('Clear the entire inventory on this device?')) { state.items = []; saveItems(); showToast('Inventory cleared'); } });
+$('add-button').addEventListener('click', addItem); $('lookup-button').addEventListener('click', lookupProduct); $('scan-button').addEventListener('click', openScanner); $('photo-scan-button').addEventListener('click', () => $('barcode-photo-input').click()); $('barcode-photo-input').addEventListener('change', event => scanBarcodePhoto(event.target.files[0])); $('close-scanner').addEventListener('click', closeScanner); $('scanner-modal').addEventListener('click', event => { if (event.target === $('scanner-modal')) closeScanner(); }); $('upc-input').addEventListener('change', () => { $('upc-input').value = $('upc-input').value.replace(/\D/g, ''); }); $('import-file').addEventListener('change', event => { if (event.target.files[0]) handleImport(event.target.files[0]); }); $('export-button').addEventListener('click', exportExcel); $('download-button').addEventListener('click', exportExcel); $('inventory-body').addEventListener('click', event => { const button = event.target.closest('[data-delete]'); if (!button) return; state.items = state.items.filter(item => item.id !== button.dataset.delete); saveItems(); showToast('Item removed'); }); $('clear-button').addEventListener('click', () => { if (!state.items.length || confirm('Clear the entire inventory on this device?')) { state.items = []; saveItems(); showToast('Inventory cleared'); } });
 render(); updateEntryTotal();

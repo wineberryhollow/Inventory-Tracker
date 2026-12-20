@@ -50,7 +50,6 @@
 
           <div class="lookup-row">
             <button class="text-button" id="lookup-button" type="button">Look up product details ↗</button>
-            <button class="text-button" id="google-search-button" type="button">Search Google ↗</button>
             <span class="lookup-status" id="lookup-status"></span>
           </div>
 
@@ -89,6 +88,6 @@
 
   <div class="modal-backdrop" id="scanner-modal" hidden><div class="scanner-modal" role="dialog" aria-modal="true" aria-labelledby="scanner-title"><div class="modal-top"><div><p class="eyebrow">Barcode scanner</p><h2 id="scanner-title">Point your camera at a barcode</h2></div><button class="close-button" id="close-scanner" aria-label="Close scanner">×</button></div><div class="video-frame"><div id="scanner-reader"></div><video id="scanner-video" autoplay playsinline muted hidden></video><div class="scan-target" aria-hidden="true"></div><div class="scanner-message" id="scanner-message">Starting camera…</div></div><div class="scanner-actions"><button class="text-button" id="photo-scan-button" type="button">Take a barcode photo instead</button></div><p class="modal-hint">Center a real printed UPC/EAN barcode inside the box. Keep it flat, fill most of the box, and use good lighting. You can close this window and type the UPC instead.</p></div></div>
   <div class="toast" id="toast" role="status"></div>
-  <script src="app.js"></script>
+  <script src="app.js?v=upcitemdb-cors-fix"></script>
 </body>
 </html>
