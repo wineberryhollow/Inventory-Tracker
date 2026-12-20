@@ -15,6 +15,11 @@ function loadUpcHistory() { try { const parsed = JSON.parse(localStorage.getItem
 function cleanProductDescription(value) {
   let description = String(value || '').replace(/<[^>]+>/g, ' ').replace(/&nbsp;/gi, ' ').replace(/\s+/g, ' ').trim();
   description = description.replace(/^bring the excitement and wonder of\s+(?:the\s+)?/i, '').replace(/^experience the excitement and wonder of\s+(?:the\s+)?/i, '').replace(/^discover the excitement and wonder of\s+(?:the\s+)?/i, '');
+  if (description.length > 140 || /\b(?:kids|features|great gift|compatible with|sold separately|spark creativity|encouraging active play)\b/i.test(description)) {
+    const firstSentence = description.split(/[.!?](?:\s|$)/)[0].trim();
+    const titleAfterWith = firstSentence.match(/\bwith\s+(?:the\s+)?(.+)$/i);
+    description = titleAfterWith?.[1]?.length >= 10 ? titleAfterWith[1] : firstSentence;
+  }
   description = description.replace(/\s+(?:to|for) your (?:collection|home|shelf)\b.*$/i, '').replace(/[.!?]+$/, '').trim();
   return description;
 }
@@ -34,9 +39,11 @@ function rememberUpc(upc, product, source = 'local inventory') {
   localStorage.setItem(UPC_HISTORY_KEY, JSON.stringify(history));
 }
 function cleanSavedDescriptions() {
+  const cache = loadUpcCache();
+  const history = loadUpcHistory();
   let changed = false;
   state.items.forEach(item => {
-    const description = productDescription(item);
+    const description = productDescription(cache[item.upc]?.item || history[item.upc] || item);
     if (description && description !== item.description) { item.description = description; changed = true; }
   });
   if (changed) localStorage.setItem(STORAGE_KEY, JSON.stringify(state.items));
